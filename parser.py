@@ -2,6 +2,8 @@ import shlex
 from dataclasses import dataclass, field
 from typing import List
 
+from i18n import tr
+
 
 class ParseError(Exception):
     pass
@@ -29,7 +31,7 @@ def parse(text: str):
     try:
         tokens = shlex.split(text, posix=False)
     except ValueError as e:
-        raise ParseError(f'Ошибка в кавычках: {e}')
+        raise ParseError(tr('Ошибка в кавычках: {e}', e=e))
     if not tokens:
         return None
 

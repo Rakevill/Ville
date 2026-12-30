@@ -21,6 +21,7 @@ DEFAULT_CONFIG = {
         'openlist': 'openlist',
         'opendel':  'opendel',
         'calc':     'calc',
+        'lang':     'lang',
         'help':     'help',
         'exit':     'exit',
         'settings': 'settings',
@@ -43,6 +44,8 @@ DEFAULT_CONFIG = {
     'hotkey': 'ctrl+alt+space',
     # Имя темы (файл themes/<name>.json)
     'theme': 'default',
+    # Язык интерфейса: ru | en (команда /lang)
+    'language': 'ru',
     # История команд (максимум 100, обрезается при добавлении)
     'history': [],
 }
@@ -136,6 +139,10 @@ class Config:
     @property
     def shortcuts(self) -> dict:
         return self.data['shortcuts']
+
+    @property
+    def language(self) -> str:
+        return self.data.get('language', 'ru')
 
     @property
     def history(self) -> list:

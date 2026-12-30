@@ -4,6 +4,7 @@
 скрывается по Escape и (опционально) по потере фокуса.
 """
 import ctypes
+import sys
 import time
 
 import customtkinter as ctk
@@ -15,13 +16,21 @@ from commands import (
     RestartRequested,
     SettingsRequested,
 )
+from i18n import get_language, tr
+from icon import apply_window_icon
 from version import __version__
+
+# Короткая строка подсказок в футере — без лишних слов.
+HINT_TEXT = '↑↓ · Tab · Enter · Esc'
+
+# Ключевой цвет, который Windows делает прозрачным (углы окна).
+TRANSPARENT_KEY = '#010203'
 
 
 class LauncherWindow(ctk.CTk):
     def __init__(self, config, theme, registry, on_exit=None,
                  on_settings=None, on_restart=None,
-                 is_extra_foreground=None):
+                 is_extra_foreground=None, on_language_change=None):
         super().__init__()
         self.config = config
         self.theme = theme
@@ -30,13 +39,26 @@ class LauncherWindow(ctk.CTk):
         self.on_settings = on_settings
         self.on_restart = on_restart
         self._is_extra_foreground = is_extra_foreground or (lambda: False)
+        self.on_language_change = on_language_change
+        self._ui_lang = get_language()
 
         w = config.window
         x, y = self._validate_position(w['x'], w['y'])
         self.geometry(f'{w["width"]}x{w["height"]}+{x}+{y}')
         self.overrideredirect(True)
         self.attributes('-topmost', bool(w['always_on_top']))
+        # Без системной рамки Tk рисует прямоугольное окно. Делаем фон
+        # окна прозрачным по ключевому цвету — тогда скруглённые углы
+        # CTkFrame реально видны, а не срезаются квадратом окна.
+        self._transparent = False
         self.configure(fg_color=theme['window_bg'])
+        if sys.platform == 'win32':
+            try:
+                self.configure(fg_color=TRANSPARENT_KEY)
+                self.attributes('-transparentcolor', TRANSPARENT_KEY)
+                self._transparent = True
+            except Exception:
+                self.configure(fg_color=theme['window_bg'])
         self._opened_at = time.monotonic()
         self._focus_received = False
 
@@ -47,30 +69,30 @@ class LauncherWindow(ctk.CTk):
             border_width=1,
             corner_radius=theme['corner_radius'],
         )
-        self.frame.pack(fill='both', expand=True, padx=1, pady=1)
+        self.frame.pack(fill='both', expand=True)
 
-        input_row = ctk.CTkFrame(self.frame, fg_color='transparent', height=40)
-        input_row.pack(fill='x', padx=10, pady=(10, 6))
+        input_row = ctk.CTkFrame(self.frame, fg_color='transparent', height=36)
+        input_row.pack(fill='x', padx=8, pady=(8, 4))
         input_row.pack_propagate(False)
 
         self.prompt_label = ctk.CTkLabel(
             input_row,
             text='›',
-            font=(theme['font_family'], theme['font_size'] + 6),
+            font=(theme['font_family'], theme['font_size'] + 4),
             text_color=theme['accent'],
-            width=16,
+            width=14,
         )
-        self.prompt_label.pack(side='left', padx=(2, 6))
+        self.prompt_label.pack(side='left', padx=(4, 4))
 
         self.input = ctk.CTkEntry(
             input_row,
-            placeholder_text='/openset "C:\\path" alias',
+            placeholder_text=tr('Команда…'),
             fg_color=theme['input_bg'],
             text_color=theme['input_fg'],
             border_width=0,
             corner_radius=theme['corner_radius'],
             font=(theme['font_family'], theme['font_size']),
-            height=40,
+            height=36,
         )
         self.input.pack(side='left', fill='x', expand=True)
 
@@ -82,16 +104,19 @@ class LauncherWindow(ctk.CTk):
             corner_radius=theme['corner_radius'],
             font=(theme.get('font_mono', 'Consolas'), theme['font_size'] - 1),
         )
-        self.output.pack(fill='both', expand=True, padx=10, pady=(0, 6))
+        self.output.pack(fill='both', expand=True, padx=8, pady=(0, 4))
         self.output.tag_config('error', foreground=theme['list_error'])
+        # Вывод только для чтения: пользователь не должен уметь
+        # редактировать/удалять текст команд мышью и клавиатурой.
+        self.output.configure(state='disabled')
 
-        footer = ctk.CTkFrame(self.frame, fg_color='transparent', height=20)
-        footer.pack(fill='x', padx=10, pady=(0, 8))
+        footer = ctk.CTkFrame(self.frame, fg_color='transparent', height=18)
+        footer.pack(fill='x', padx=10, pady=(0, 6))
 
         self.hints = ctk.CTkLabel(
             footer,
-            text='↑↓ история  ·  Tab доп.  ·  Enter вып.  ·  Esc скрыть',
-            font=(theme['font_family'], theme['font_size'] - 3),
+            text=HINT_TEXT,
+            font=(theme['font_family'], max(8, theme['font_size'] - 4)),
             text_color=theme['footer_fg'],
             anchor='w',
         )
@@ -100,7 +125,7 @@ class LauncherWindow(ctk.CTk):
         self.version_label = ctk.CTkLabel(
             footer,
             text=__version__,
-            font=(theme['font_family'], theme['font_size'] - 3),
+            font=(theme['font_family'], max(8, theme['font_size'] - 4)),
             text_color=theme['footer_fg'],
         )
         self.version_label.pack(side='right')
@@ -130,6 +155,7 @@ class LauncherWindow(ctk.CTk):
 
         self.bind('<Escape>', self._on_escape_key)
 
+        apply_window_icon(self)
         self.focus_input()
         self._check_focus()
 
@@ -145,11 +171,11 @@ class LauncherWindow(ctk.CTk):
         self.input.select_range(0, 'end')
 
     def _update_footer_hint(self):
-        if self.autocomplete.active:
-            text = '↑↓ выбор  ·  Tab вставить  ·  Enter выполнить  ·  Esc скрыть'
-        else:
-            text = '↑↓ история  ·  Tab доп.  ·  Enter вып.  ·  Esc скрыть'
-        self.hints.configure(text=text)
+        try:
+            if self.hints.cget('text') != HINT_TEXT:
+                self.hints.configure(text=HINT_TEXT)
+        except Exception:
+            pass
 
     # ========== Escape ==========
     def _on_escape_key(self, _):
@@ -223,7 +249,7 @@ class LauncherWindow(ctk.CTk):
             if result:
                 self._append(result)
         except ClearRequested:
-            self.output.delete('1.0', 'end')
+            self._clear_output()
             return
         except RestartRequested:
             if self.on_restart:
@@ -240,11 +266,60 @@ class LauncherWindow(ctk.CTk):
                 self.destroy()
             return
         except Exception as e:
-            self._append(f'Ошибка: {e}', error=True)
+            self._append(tr('Ошибка: {e}', e=e), error=True)
+
+        # Команда /lang сменила язык — обновляем подсказки на лету.
+        if get_language() != self._ui_lang:
+            self._ui_lang = get_language()
+            self.retranslate()
+            if self.on_language_change:
+                try:
+                    self.on_language_change()
+                except Exception:
+                    pass
+
+    def retranslate(self):
+        self._set_placeholder(tr('Команда…'))
+        self._update_footer_hint()
+
+    def _set_placeholder(self, text: str):
+        """Сменить placeholder, не превращая его в редактируемый текст.
+
+        Штатный configure(placeholder_text=...) в customtkinter при
+        сфокусированном пустом поле вставляет placeholder как обычный
+        текст. Меняем внутреннее поле напрямую и обновляем отображение
+        только если placeholder сейчас реально показан."""
+        try:
+            self.input._placeholder_text = text
+            if getattr(self.input, '_placeholder_text_active', False):
+                self.input._entry.delete(0, 'end')
+                self.input._entry.insert(0, text)
+        except Exception:
+            try:
+                self.input.configure(placeholder_text=text)
+            except Exception:
+                pass
 
     def _append(self, text: str, error: bool = False):
-        self.output.insert('end', text + '\n', 'error' if error else '')
-        self.output.see('end')
+        try:
+            self.output.configure(state='normal')
+            self.output.insert('end', text + '\n', 'error' if error else '')
+            self.output.see('end')
+        finally:
+            try:
+                self.output.configure(state='disabled')
+            except Exception:
+                pass
+
+    def _clear_output(self):
+        try:
+            self.output.configure(state='normal')
+            self.output.delete('1.0', 'end')
+        finally:
+            try:
+                self.output.configure(state='disabled')
+            except Exception:
+                pass
 
     # ========== история ==========
     def _add_history(self, text: str):
@@ -254,7 +329,10 @@ class LauncherWindow(ctk.CTk):
         if len(self.history) > 100:
             self.history = self.history[-100:]
         self.config.data['history'] = self.history
-        self.config.save()
+        try:
+            self.config.save()
+        except OSError:
+            pass
 
     def _on_history_up(self, _):
         if self.autocomplete.active:
@@ -301,7 +379,9 @@ class LauncherWindow(ctk.CTk):
         font_size = new_theme['font_size']
         font_mono = new_theme.get('font_mono', 'Consolas')
 
-        self.configure(fg_color=new_theme['window_bg'])
+        self.configure(
+            fg_color=TRANSPARENT_KEY if self._transparent else new_theme['window_bg']
+        )
         self.frame.configure(
             fg_color=new_theme['window_bg'],
             border_color=new_theme['window_border'],
@@ -309,7 +389,7 @@ class LauncherWindow(ctk.CTk):
         )
         self.prompt_label.configure(
             text_color=new_theme['accent'],
-            font=(font_family, font_size + 6),
+            font=(font_family, font_size + 4),
         )
         self.input.configure(
             fg_color=new_theme['input_bg'],
@@ -326,11 +406,11 @@ class LauncherWindow(ctk.CTk):
         self.output.tag_config('error', foreground=new_theme['list_error'])
         self.hints.configure(
             text_color=new_theme['footer_fg'],
-            font=(font_family, font_size - 3),
+            font=(font_family, max(8, font_size - 4)),
         )
         self.version_label.configure(
             text_color=new_theme['footer_fg'],
-            font=(font_family, font_size - 3),
+            font=(font_family, max(8, font_size - 4)),
         )
         self.autocomplete.theme = new_theme
         self.autocomplete.frame.configure(

@@ -2,7 +2,7 @@
 
 > A launcher panel for Windows with slash-console style commands, path and alias autocomplete, a calculator, and customizable themes.
 
-![version](https://img.shields.io/badge/version-0.0.5--beta-blue)
+![version](https://img.shields.io/badge/version-0.0.6--beta-blue)
 ![platform](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
@@ -49,6 +49,7 @@ All commands start with a slash. The slash is optional — `openset` and `/opens
 | `/openlist` | List all registered aliases |
 | `/opendel <alias>` | Remove a registration |
 | `/calc <expression>` | Calculator |
+| `/lang <ru\|en>` | Change interface language (ru/en) |
 | `/help` | Command help |
 | `/settings` | Open the settings window |
 | `/clear` | Clear the output |
@@ -84,6 +85,7 @@ Safe: it does not execute arbitrary code, only numbers and allowed operations.
 
 - `/` → list of all commands
 - `/open <prefix>` → list of registered aliases
+- `/lang <code>` → language hints `en` and `ru`
 - `/openset "C:\Prog` → list of files and folders, filesystem navigation
 
 Keys:
@@ -113,6 +115,7 @@ Open from the tray: right-click the icon → **Open config** (Russian UI: «От
       openlist: openlist
       opendel:  opendel
       calc:     calc
+      lang:     lang
       help:     help
       exit:     exit
 
@@ -126,6 +129,7 @@ Open from the tray: right-click the icon → **Open config** (Russian UI: «От
       start_hidden: false
 
     theme: default
+    language: ru
 
     shortcuts:
       docs: "C:\\Users\\me\\Documents"
@@ -152,30 +156,31 @@ A theme is a JSON file with colors, font, and radius:
 
     {
       "name": "Default",
-      "window_bg":     "#1e1e2e",
-      "window_border": "#45475a",
-      "input_bg":      "#313244",
-      "input_fg":      "#cdd6f4",
-      "list_bg":       "#181825",
-      "list_fg":       "#cdd6f4",
-      "list_error":    "#f38ba8",
-      "accent":        "#89b4fa",
-      "footer_fg":     "#6c7086",
-      "list_hover":    "#313244",
+      "theme_version": 2,
+      "window_bg":     "#111214",
+      "window_border": "#26282e",
+      "input_bg":      "#17191d",
+      "input_fg":      "#e7e9ee",
+      "list_bg":       "#0d0e11",
+      "list_fg":       "#b8bec8",
+      "list_error":    "#e06c75",
+      "accent":        "#7aa2f7",
+      "footer_fg":     "#5f6570",
+      "list_hover":    "#1b1e23",
       "font_family":   "Segoe UI",
       "font_size":     14,
       "font_mono":     "Consolas",
-      "corner_radius": 10
+      "corner_radius": 8
     }
 
 Create your own file (`mytheme.json`), set `theme: mytheme` in the config, and restart. Missing keys are automatically taken from the default theme — you can override only what you want.
 
-The default palette is [Catppuccin Mocha](https://github.com/catppuccin/catppuccin).
+The default palette is a minimalist graphite scheme with a `#7aa2f7` accent.
 
 ## Building `.exe` from source
 
     pip install pyinstaller
-    pyinstaller --onefile --windowed --name Ville --icon icon.ico main.py
+    pyinstaller --onefile --windowed --name Ville --icon icon.ico --add-data "icon.ico;." main.py
 
 The result is `dist\Ville.exe`.
 
@@ -192,7 +197,6 @@ Right-click the tray icon:
 
 - Windows only.
 - No automatic update check — download new versions manually from Releases.
-- The tray icon is drawn programmatically, without a `.ico` file.
 - `keyboard` (global hotkey) sometimes conflicts with antivirus software — if the hotkey stops working, check the quarantine.
 
 Send bugs and suggestions to [Issues](https://github.com/Rakevill/Ville/issues).

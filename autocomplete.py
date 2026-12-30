@@ -38,6 +38,7 @@ class Autocomplete:
         # внутренний ключ остаётся 'openset', и автодополнение работает.
         self._open_verbs    = {v.lower() for k, v in config.verbs.items() if k == 'open'}
         self._openset_verbs = {v.lower() for k, v in config.verbs.items() if k == 'openset'}
+        self._lang_verbs    = {v.lower() for k, v in config.verbs.items() if k == 'lang'}
 
         self.frame = ctk.CTkFrame(
             parent,
@@ -52,7 +53,7 @@ class Autocomplete:
         self.selected = 0
         self.active = False
         self.user_navigated = False
-        self.mode = None          # 'verb' | 'alias' | 'path'
+        self.mode = None          # 'verb' | 'alias' | 'path' | 'lang'
 
         entry.bind('<KeyRelease>', self._on_key)
         entry.bind('<Down>',       self._on_down)
@@ -78,8 +79,7 @@ class Autocomplete:
                 self.selected = 0
                 self.user_navigated = False
                 self._show([
-                    f"{'📁' if e['is_dir'] else '📄'} {e['name']}"
-                    + (os.sep if e['is_dir'] else '')
+                    f"{e['name']}{os.sep if e['is_dir'] else ''}"
                     for e in entries
                 ])
             else:
@@ -87,7 +87,7 @@ class Autocomplete:
             return
 
         # 2) /verb без пробела
-        m = re.match(r'^/(\w*)$', norm)
+        m = re.match(r'^/([\w-]*)$', norm)
         if m:
             partial = m.group(1).lower()
             verbs = sorted(set(self.config.verbs.values()))
@@ -102,7 +102,7 @@ class Autocomplete:
             return
 
         # 3) /open <partial>
-        m = re.match(r'^/(\w+)\s(.*)$', norm)
+        m = re.match(r'^/([\w-]+)\s(.*)$', norm)
         if m:
             verb, partial = m.group(1).lower(), m.group(2)
             if verb in self._open_verbs:
@@ -117,6 +117,17 @@ class Autocomplete:
                 else:
                     self._hide()
                 return
+            if verb in self._lang_verbs:
+                matches = [code for code in ('en', 'ru')
+                           if code.startswith(partial.strip().lower())]
+                if matches:
+                    self.mode = 'lang'
+                    self.selected = 0
+                    self.user_navigated = False
+                    self._show(matches)
+                else:
+                    self._hide()
+                return
 
         self._hide()
 
@@ -124,7 +135,7 @@ class Autocomplete:
     def _detect_path_prefix(self, text):
         """Вернуть путь-префикс, если курсор в незакрытой кавычке
         первого аргумента openset-команды. text — со слешем."""
-        m = re.match(r'^/(\w+)\s(.*)$', text)
+        m = re.match(r'^/([\w-]+)\s(.*)$', text)
         if not m:
             return None
         verb, rest = m.groups()
@@ -172,7 +183,7 @@ class Autocomplete:
         if not self.path_items:
             return
         item = self.path_items[self.selected]
-        m = re.match(r'^(/?)(\w+)\s', self.entry.get())
+        m = re.match(r'^(/?)([\w-]+)\s', self.entry.get())
         if not m:
             return
         slash, verb_part = m.group(1), m.group(2)
@@ -243,7 +254,7 @@ class Autocomplete:
             # несколько без навигации — как Tab
             self._complete()
             return 'break'
-        # alias: выполнить, если навигация была ИЛИ совпадение единственное
+        # alias / lang: выполнить, если навигация была ИЛИ совпадение единственное
         if self.items and (self.user_navigated or len(self.items) == 1):
             self._complete()
             self._hide()
@@ -267,7 +278,7 @@ class Autocomplete:
         self.user_navigated = True
         mode = self.mode
         self._complete()
-        if mode == 'alias':
+        if mode in ('alias', 'lang'):
             self._hide()
             self.execute_cb()
 
@@ -295,13 +306,15 @@ class Autocomplete:
             self._hide()
             self._update_suggestions()
             return
-        # alias
+        # alias / lang
         chosen = self.items[self.selected]
-        m = re.match(r'^(/?)(\w+)\s', self.entry.get())
+        m = re.match(r'^(/?)([\w-]+)\s', self.entry.get())
         if m:
             self._set_input(f'{m.group(1)}{m.group(2)} {chosen}')
         else:
             self._set_input(chosen)
+        if self.mode == 'lang':
+            self._hide()
 
     def _set_input(self, text):
         self.entry.delete(0, 'end')
@@ -333,14 +346,14 @@ class Autocomplete:
                 self.frame,
                 text=display,
                 anchor='w',
-                height=26,
+                height=24,
                 font=(self.theme['font_family'],
                       self.theme['font_size'] - 1),
                 text_color=self.theme['list_fg'],
                 fg_color='transparent',
-                corner_radius=6,
+                corner_radius=4,
             )
-            lbl.pack(fill='x', padx=4, pady=1)
+            lbl.pack(fill='x', padx=4, pady=0)
             lbl.bind('<Button-1>', lambda e, idx=i: self._on_click(idx))
             lbl.bind('<Enter>',    lambda e, idx=i: self._on_hover(idx))
             lbl.bind('<Leave>',    lambda e: self._on_unhover())
@@ -349,16 +362,17 @@ class Autocomplete:
         if len(items) > MAX_ITEMS:
             self.more_label = ctk.CTkLabel(
                 self.frame,
-                text=f'  … ещё {len(items) - MAX_ITEMS}',
+                text=f'  +{len(items) - MAX_ITEMS}',
                 anchor='w',
-                text_color=self.theme['list_fg'],
+                height=20,
+                text_color=self.theme['footer_fg'],
                 font=(self.theme['font_family'],
-                      self.theme['font_size'] - 2),
+                      self.theme['font_size'] - 3),
             )
-            self.more_label.pack(fill='x', padx=4)
+            self.more_label.pack(fill='x', padx=6)
 
         if not self.active:
-            self.frame.pack(fill='x', padx=10, pady=(0, 4),
+            self.frame.pack(fill='x', padx=8, pady=(0, 4),
                             before=self.output)
             self.active = True
         self._highlight()
@@ -368,8 +382,8 @@ class Autocomplete:
     def _highlight(self):
         for i, lbl in enumerate(self.labels):
             if i == self.selected:
-                lbl.configure(fg_color=self.theme['accent'],
-                              text_color=self.theme['window_bg'])
+                lbl.configure(fg_color=self.theme['list_hover'],
+                              text_color=self.theme['accent'])
             else:
                 lbl.configure(fg_color='transparent',
                               text_color=self.theme['list_fg'])

@@ -6,6 +6,7 @@
   /openlist                 — список зарегистрированного
   /opendel <алиас>          — удалить регистрацию
   /calc <выражение>         — вычислить
+  /lang <ru|en>             — сменить язык интерфейса
 
 Имена глаголов настраиваются в config.verbs — если пользователь
 переименовал 'openset' → 'fset', он вводит /fset, а код всё равно
@@ -16,6 +17,7 @@ import re
 from pathlib import Path
 
 import calc
+from i18n import SUPPORTED, get_language, set_language, tr
 from parser import parse, ParseError
 
 
@@ -27,13 +29,14 @@ def validate_alias_name(alias, verb_names=()):
     """Единая проверка алиаса для /openset и диалога из проводника.
     Бросает ValueError с понятным пользователю текстом."""
     if not isinstance(alias, str) or not ALIAS_RE.match(alias):
-        raise ValueError(
-            f'Недопустимый алиас "{alias}". '
-            f'Разрешены латинские буквы, цифры, _ и -, длина 1–32.'
-        )
+        raise ValueError(tr(
+            'Недопустимый алиас "{alias}". '
+            'Разрешены латинские буквы, цифры, _ и -, длина 1–32.',
+            alias=alias,
+        ))
     if alias.lower() in {str(v).lower() for v in verb_names if v}:
         raise ValueError(
-            f'Алиас "{alias}" совпадает с именем команды. Выберите другой.'
+            tr('Алиас "{alias}" совпадает с именем команды. Выберите другой.', alias=alias)
         )
 
 
@@ -79,26 +82,26 @@ class CommandRegistry:
 
         verb_key = self._verb_keys.get(parsed.verb)
         if verb_key is None:
-            raise CommandError(f'Неизвестная команда: /{parsed.verb}')
+            raise CommandError(tr('Неизвестная команда: /{verb}', verb=parsed.verb))
 
         handler = getattr(self, f'cmd_{verb_key}', None)
         if handler is None:
-            raise CommandError(f'Команда /{parsed.verb} не реализована')
+            raise CommandError(tr('Команда /{verb} не реализована', verb=parsed.verb))
 
         return handler(parsed.args, parsed.force) or ''
 
     # ---------- /openset ----------
     def cmd_openset(self, args, force):
         if len(args) < 2:
-            raise CommandError(
+            raise CommandError(tr(
                 'Использование: /openset <путь> <алиас>\n'
                 'Пример: /openset "C:\\Users\\me\\Documents" docs'
-            )
+            ))
         if len(args) > 2:
-            raise CommandError(
+            raise CommandError(tr(
                 'Слишком много аргументов. Путь с пробелами берите в кавычки:\n'
                 '/openset "C:\\Program Files\\App" alias'
-            )
+            ))
 
         path = self._normalize_path(args[0])
         alias = args[1]
@@ -106,32 +109,34 @@ class CommandRegistry:
 
         exists = Path(path).exists()
         if not exists and not force:
-            raise CommandError(
-                f'Путь не существует: {path}\n'
-                f'Зарегистрировать на будущее — добавьте --force'
-            )
+            raise CommandError(tr(
+                'Путь не существует: {path}\n'
+                'Зарегистрировать на будущее — добавьте --force',
+                path=path,
+            ))
 
         table = self.config.shortcuts
         existing_key = self._find_alias(table, alias)
         if existing_key is not None and not force:
             current = table[existing_key]
             if existing_key != alias or current.lower() != path.lower():
-                raise CommandError(
-                    f'Алиас "{alias}" уже занят: {current}\n'
-                    f'Перезаписать: /openset --force "{path}" {alias}\n'
-                    f'Удалить: /opendel {existing_key}'
-                )
+                raise CommandError(tr(
+                    'Алиас "{alias}" уже занят: {current}\n'
+                    'Перезаписать: /openset --force "{path}" {alias}\n'
+                    'Удалить: /opendel {existing_key}',
+                    alias=alias, current=current, path=path, existing_key=existing_key,
+                ))
         if existing_key is not None and existing_key != alias:
             del table[existing_key]
 
         table[alias] = path
         self.config.save()
-        return f'Зарегистрировано: {alias} → {path}'
+        return tr('Зарегистрировано: {alias} → {path}', alias=alias, path=path)
 
     # ---------- /open ----------
     def cmd_open(self, args, force):
         if not args:
-            raise CommandError('Использование: /open <алиас|путь>')
+            raise CommandError(tr('Использование: /open <алиас|путь>'))
 
         alias = args[0]
         table = self.config.shortcuts
@@ -140,50 +145,52 @@ class CommandRegistry:
         if key is not None:
             path = table[key]
             if not Path(path).exists():
-                raise CommandError(
-                    f'Путь не найден: {path}\n'
-                    f'Алиас сохранён. Удалить: /opendel {key}'
-                )
+                raise CommandError(tr(
+                    'Путь не найден: {path}\n'
+                    'Алиас сохранён. Удалить: /opendel {key}',
+                    path=path, key=key,
+                ))
         else:
             # fallback: пользователь мог ввести путь напрямую
             expanded = os.path.expandvars(alias)
             if not Path(expanded).exists():
-                raise CommandError(
-                    f'Алиас "{alias}" не зарегистрирован и путь не найден\n'
-                    f'Зарегистрировать: /openset "{alias}" <алиас>'
-                )
+                raise CommandError(tr(
+                    'Алиас "{alias}" не зарегистрирован и путь не найден\n'
+                    'Зарегистрировать: /openset "{alias}" <алиас>',
+                    alias=alias,
+                ))
             path = expanded
 
         try:
             os.startfile(path)  # Windows: как двойной клик в проводнике
         except OSError as e:
-            raise CommandError(f'Не удалось открыть {path}: {e}')
-        return f'Открыто: {path}'
+            raise CommandError(tr('Не удалось открыть {path}: {e}', path=path, e=e))
+        return tr('Открыто: {path}', path=path)
 
     # ---------- /openlist ----------
     def cmd_openlist(self, args, force):
         table = self.config.shortcuts
         if not table:
-            return 'Список пуст. Добавьте: /openset "<путь>" <алиас>'
-        lines = ['Зарегистрировано:']
-        for name in sorted(table, key=str.lower):
+            return tr('Список пуст. Добавьте: /openset "<путь>" <алиас>')
+        lines = [tr('Зарегистрировано:')]
+        for name in sorted(table, key=lambda s: str(s).lower()):
             path = table[name]
-            mark = '' if Path(path).exists() else '  (путь не найден)'
+            mark = '' if Path(path).exists() else tr('  (путь не найден)')
             lines.append(f'  {name} → {path}{mark}')
         return '\n'.join(lines)
 
     # ---------- /opendel ----------
     def cmd_opendel(self, args, force):
         if not args:
-            raise CommandError('Использование: /opendel <алиас>')
+            raise CommandError(tr('Использование: /opendel <алиас>'))
         alias = args[0]
         table = self.config.shortcuts
         key = self._find_alias(table, alias)
         if key is None:
-            raise CommandError(f'Алиас "{alias}" не найден')
+            raise CommandError(tr('Алиас "{alias}" не найден', alias=alias))
         del table[key]
         self.config.save()
-        return f'Удалено: {key}'
+        return tr('Удалено: {key}', key=key)
 
     # ---------- /calc ----------
     def cmd_calc(self, args, force):
@@ -191,7 +198,7 @@ class CommandRegistry:
         # /calc --force 2+2, parser вынул флаг, а в args осталось ['2+2'].
         # Просто игнорируем force, считаем выражение.
         if not args:
-            raise CommandError('Использование: /calc <выражение>')
+            raise CommandError(tr('Использование: /calc <выражение>'))
 
         expr = ' '.join(args)
         try:
@@ -203,6 +210,22 @@ class CommandRegistry:
         self._last_ans = result
         return f'= {formatted}'
 
+    # ---------- /lang ----------
+    def cmd_lang(self, args, force):
+        if not args:
+            return tr('Язык: {lang}. Доступные: ru, en', lang=get_language())
+        if len(args) > 1:
+            raise CommandError(tr('Использование: /lang <ru|en>'))
+        code = args[0].strip().lower()
+        if code not in SUPPORTED:
+            raise CommandError(tr(
+                'Неизвестный язык: {code}. Доступные: ru, en', code=args[0],
+            ))
+        self.config.data['language'] = code
+        self.config.save()
+        set_language(code)
+        return tr('Язык изменён: {lang}', lang=code)
+
     # ---------- /help ----------
     def cmd_help(self, args, force):
         descriptions = {
@@ -211,26 +234,23 @@ class CommandRegistry:
             'openlist': 'список зарегистрированного',
             'opendel':  'удалить алиас',
             'calc':     'вычислить (ans, sqrt, pi, ...)',
+            'lang':     'сменить язык (ru/en)',
+            'settings': 'открыть настройки',
             'help':     'эта справка',
-            'exit':     'закрыть приложение',
             'clear':    'очистить вывод',
-            'restart': 'перезапустить приложение',
+            'restart':  'перезапустить приложение',
+            'exit':     'закрыть приложение',
         }
-        lines = ['Доступные команды:', '']
+        lines = [tr('Доступные команды:'), '']
         for key, user_name in self.config.verbs.items():
-            desc = descriptions.get(key, '')
+            desc = tr(descriptions.get(key, '')) if key in descriptions else ''
             lines.append(f'  /{user_name:<10} {desc}')
         lines += [
             '',
-            'Примеры:',
+            tr('Примеры:'),
             '  /openset "C:\\Users\\me\\Documents" docs',
             '  /open docs',
             '  /calc sqrt(2)*pi',
-        ]
-        lines += [
-            '',
-            'Ville написан преимущественно с помощью AI-ассистента.',
-            'Подробнее: https://github.com/Rakevill/Ville#о-проекте',
         ]
         return '\n'.join(lines)
 
@@ -252,7 +272,7 @@ class CommandRegistry:
         try:
             return str(Path(expanded).resolve())
         except OSError as e:
-            raise CommandError(f'Путь невалиден: {e}')
+            raise CommandError(tr('Путь невалиден: {e}', e=e))
 
     @staticmethod
     def _find_alias(table: dict, alias: str):

@@ -8,11 +8,12 @@ import threading
 import explorer_menu
 import keyboard
 import pystray
-from PIL import Image, ImageDraw
 
 import autostart
 from commands import CommandRegistry
-from config import Config
+from config import Config, DEFAULT_CONFIG
+from i18n import set_language, tr
+from icon import make_icon_image
 from instance import (
     acquire_single_instance,
     release_single_instance,
@@ -21,7 +22,6 @@ from instance import (
 )
 from settings import SettingsWindow
 from theme import Theme, themes_dir
-from config import DEFAULT_CONFIG
 from window import LauncherWindow
 from set_alias_dialog import SetAliasDialog
 from version import __version__
@@ -30,6 +30,8 @@ from version import __version__
 class App:
     def __init__(self, start_hidden=False):
         self.config = Config.load()
+        if not set_language(self.config.language):
+            set_language('ru')
         self.theme = Theme.load(self.config.theme)
         self.registry = CommandRegistry(self.config)
         self.tray = None
@@ -47,6 +49,7 @@ class App:
             on_settings=self._show_settings,
             on_restart=self.restart,
             is_extra_foreground=self._is_extra_foreground,
+            on_language_change=self._on_language_changed,
         )
 
     # ---------- показ / скрытие ----------
@@ -104,22 +107,17 @@ class App:
 
     # ---------- трей ----------
     def _tray_image(self):
-        img = Image.new('RGBA', (64, 64), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        d.rounded_rectangle([6, 6, 58, 58], radius=12,
-                            fill=self.theme['window_bg'],
-                            outline=self.theme['accent'], width=3)
-        d.ellipse([27, 27, 37, 37], fill=self.theme['accent'])
-        return img
+        return make_icon_image(64)
 
     def _setup_tray(self):
         menu = pystray.Menu(
-            pystray.MenuItem('Показать', lambda *_: self._toggle_from_other_thread(), default=True),
-            pystray.MenuItem('Настройки…', self._open_settings),
-            pystray.MenuItem('Открыть конфиг', self._open_config),
-            pystray.MenuItem('Открыть папку тем', self._open_themes),
+            pystray.MenuItem(lambda item: tr('Показать'),
+                             lambda *_: self._show_from_other_thread(), default=True),
+            pystray.MenuItem(lambda item: tr('Настройки…'), self._open_settings),
+            pystray.MenuItem(lambda item: tr('Открыть конфиг'), self._open_config),
+            pystray.MenuItem(lambda item: tr('Открыть папку тем'), self._open_themes),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem('Выход', self._request_shutdown),
+            pystray.MenuItem(lambda item: tr('Выход'), self._request_shutdown),
         )
         self.tray = pystray.Icon('launcher', self._tray_image(),
                                  f'Ville {__version__}', menu)
@@ -214,6 +212,7 @@ class App:
         ac = self.window.autocomplete
         ac._open_verbs = {v.lower() for k, v in new_verbs.items() if k == 'open'}
         ac._openset_verbs = {v.lower() for k, v in new_verbs.items() if k == 'openset'}
+        ac._lang_verbs = {v.lower() for k, v in new_verbs.items() if k == 'lang'}
 
         if new_hotkey == old_hotkey:
             return
@@ -239,9 +238,10 @@ class App:
                 self.config.save()
             except Exception:
                 pass
-            raise RuntimeError(
-                f'Не удалось зарегистрировать хоткей «{new_hotkey}»: {e}'
-            )
+            raise RuntimeError(tr(
+                'Не удалось зарегистрировать хоткей «{hotkey}»: {e}',
+                hotkey=new_hotkey, e=e,
+            ))
 
     # ---------- перезапуск / сброс ----------
     def restart(self):
@@ -362,21 +362,37 @@ class App:
         name = name.strip()
         validate_alias_name(name, self.config.verbs.values())
         if name.lower() in {str(k).lower() for k in self.config.shortcuts}:
-            raise ValueError(f'Алиас «{name}» уже занят')
+            raise ValueError(tr('Алиас «{name}» уже занят', name=name))
         try:
             normalized = str(Path(dialog.path).resolve())
         except Exception:
             normalized = dialog.path
 
         if not Path(normalized).exists():
-            raise ValueError(f'Путь не существует: {normalized}')
+            raise ValueError(tr('Путь не существует: {path}', path=normalized))
 
         self.config.shortcuts[name] = normalized
         self.config.save()
 
         try:
-            self.window._append(f'Зарегистрировано: {name} → {normalized}')
+            self.window._append(tr(
+                'Зарегистрировано: {alias} → {path}',
+                alias=name, path=normalized,
+            ))
         except Exception:
+            pass
+
+    def _on_language_changed(self):
+        """Язык сменили командой /lang: обновить трей и меню проводника."""
+        try:
+            if self.tray is not None:
+                self.tray.update_menu()
+        except Exception:
+            pass
+        try:
+            if explorer_menu.is_enabled():
+                explorer_menu.enable()
+        except OSError:
             pass
 
 

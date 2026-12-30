@@ -7,8 +7,14 @@ import os
 import sys
 import winreg
 
+from i18n import tr
+from icon import icon_path
 
-MENU_LABEL = 'Задать алиас в Ville'
+
+def menu_label() -> str:
+    return tr('Задать алиас в Ville')
+
+
 KEY_NAME = 'VilleSetAlias'
 
 # для файлов
@@ -29,13 +35,14 @@ def _command_line() -> str:
 def _icon_path() -> str:
     if getattr(sys, 'frozen', False):
         return sys.executable
-    return sys.executable  # python.exe — не идеально, но без .ico лучшее
+    p = icon_path()
+    return str(p) if p is not None else sys.executable
 
 
 def _write(root: str) -> None:
     base = f'{root}\\{KEY_NAME}'
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, base) as key:
-        winreg.SetValueEx(key, '', 0, winreg.REG_SZ, MENU_LABEL)
+        winreg.SetValueEx(key, '', 0, winreg.REG_SZ, menu_label())
         winreg.SetValueEx(key, 'Icon', 0, winreg.REG_SZ, _icon_path())
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, f'{base}\\command') as key:
         winreg.SetValueEx(key, '', 0, winreg.REG_SZ, _command_line())
