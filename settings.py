@@ -1,5 +1,6 @@
 """Окно настроек: цвета темы, команды, общие."""
 import json
+import queue
 import threading
 import tkinter.colorchooser as colorchooser
 import autostart
@@ -72,13 +73,64 @@ def _apply_win_rounding(window):
         pass
 
 
+def _read_event_cancellable(cancel_event, timeout=0.05):
+    """Как keyboard.read_key(), но прерывается по cancel_event."""
+    q = queue.Queue()
+    hooked = keyboard.hook(q.put, suppress=False)
+    try:
+        while not cancel_event.is_set():
+            try:
+                return q.get(timeout=timeout)
+            except queue.Empty:
+                continue
+        return None
+    finally:
+        try:
+            keyboard.unhook(hooked)
+        except Exception:
+            pass
+
+
+def _read_hotkey_cancellable(cancel_event, timeout=0.05):
+    """Как keyboard.read_hotkey(), но прерывается по cancel_event."""
+    q = queue.Queue()
+
+    def handler(event):
+        q.put(event)
+        return event.event_type == keyboard.KEY_DOWN
+
+    hooked = keyboard.hook(handler, suppress=False)
+    try:
+        while not cancel_event.is_set():
+            try:
+                event = q.get(timeout=timeout)
+            except queue.Empty:
+                continue
+            if event.event_type == keyboard.KEY_UP:
+                try:
+                    with keyboard._pressed_events_lock:
+                        names = [e.name for e in keyboard._pressed_events.values()]
+                        names.append(event.name)
+                    return keyboard.get_hotkey_name(names)
+                except Exception:
+                    return keyboard.get_hotkey_name([event.name])
+        return None
+    finally:
+        try:
+            keyboard.unhook(hooked)
+        except Exception:
+            pass
+
+
 class SettingsWindow(ctk.CTkToplevel):
-    def __init__(self, parent, config, theme, on_apply, on_reset=None):
+    def __init__(self, parent, config, theme, on_apply, on_reset=None,
+                 on_close=None):
         super().__init__(parent)
         self.config_data = config
         self.theme = theme
         self.on_apply = on_apply
         self.on_reset = on_reset
+        self.on_close = on_close
 
         self.title('Ville — Настройки')
         self.geometry('640x740')
@@ -91,6 +143,11 @@ class SettingsWindow(ctk.CTkToplevel):
         self._verb_entries = {}
         self._hotkey_listening = False
         self._original_hotkey = config.hotkey
+        # Фоновый поток захвата хоткея не трогает Tk напрямую:
+        # результаты кладёт в очередь, которую разбирает главный поток.
+        self._alive = True
+        self._ui_queue = queue.Queue()
+        self._capture_cancel = threading.Event()
 
         tabs = ctk.CTkTabview(
             self, fg_color=BG,
@@ -120,7 +177,7 @@ class SettingsWindow(ctk.CTkToplevel):
         ctk.CTkButton(
             bottom, text='Готово', width=100,
             fg_color=INPUT, text_color=FG, hover_color=PANEL,
-            command=self.destroy,
+            command=self._close,
         ).pack(side='right')
 
         ctk.CTkButton(
@@ -131,7 +188,53 @@ class SettingsWindow(ctk.CTkToplevel):
 
         self.after(50, lambda: _apply_win_rounding(self))
         # Esc закрывает только окно настроек, не трогая лаунчер
-        self.bind('<Escape>', lambda e: self.destroy())
+        self.bind('<Escape>', lambda e: self._close())
+        self.bind('<Destroy>', self._on_destroy_event, add='+')
+        self.after(50, self._poll_ui)
+
+    def _close(self):
+        if self.on_close is not None:
+            self.on_close()
+        else:
+            self.destroy()
+
+    # ---------- потокобезопасный UI ----------
+    def _post(self, fn):
+        self._ui_queue.put(fn)
+
+    def _shutdown_worker(self):
+        self._alive = False
+        self._capture_cancel.set()
+
+    def _on_destroy_event(self, event):
+        if event.widget is self:
+            self._shutdown_worker()
+
+    def destroy(self):
+        self._shutdown_worker()
+        super().destroy()
+
+    def _poll_ui(self):
+        try:
+            if not self.winfo_exists():
+                self._shutdown_worker()
+                return
+        except Exception:
+            self._shutdown_worker()
+            return
+        while True:
+            try:
+                fn = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                fn()
+            except Exception:
+                pass
+        try:
+            self.after(50, self._poll_ui)
+        except Exception:
+            pass
 
     # ---------- внешний вид ----------
     def _build_appearance(self, parent):
@@ -329,6 +432,7 @@ class SettingsWindow(ctk.CTkToplevel):
             return
         self._hotkey_listening = True
         self._original_hotkey = self.config_data.hotkey
+        self._capture_cancel.clear()
         self._hotkey_var.set('Нажмите комбинацию…')
         try:
             self._hotkey_entry.configure(state='disabled')
@@ -338,36 +442,38 @@ class SettingsWindow(ctk.CTkToplevel):
 
     def _capture_hotkey_worker(self):
         try:
-            combo = keyboard.read_hotkey(suppress=False)
+            combo = _read_hotkey_cancellable(self._capture_cancel)
         except Exception:
             combo = None
 
-        if not self.winfo_exists():
+        if not self._alive or self._capture_cancel.is_set():
             return
 
         if combo is None or combo.lower() == 'esc':
-            self.after(0, lambda: self._finish_hotkey(self._original_hotkey))
+            self._post(lambda: self._finish_hotkey(self._original_hotkey))
             return
 
-        self.after(0, lambda c=combo: self._hotkey_var.set(
+        self._post(lambda c=combo: self._hotkey_var.set(
             f'{c}   [Enter — ОК, Esc — отмена]'
         ))
 
         try:
-            while True:
-                key = keyboard.read_key(suppress=False).lower()
-                if not self.winfo_exists():
+            while self._alive and not self._capture_cancel.is_set():
+                event = _read_event_cancellable(self._capture_cancel)
+                if event is None or not self._alive:
                     return
+                key = (event.name or '').lower()
                 if key == 'enter':
-                    self.after(0, lambda c=combo: self._finish_hotkey(c))
+                    self._post(lambda c=combo: self._finish_hotkey(c))
                     return
                 if key == 'esc':
-                    self.after(0, lambda: self._finish_hotkey(self._original_hotkey))
+                    self._post(lambda: self._finish_hotkey(self._original_hotkey))
                     return
                 if key in _MODIFIER_KEYS:
                     continue
         except Exception:
-            self.after(0, lambda: self._finish_hotkey(self._original_hotkey))
+            if self._alive:
+                self._post(lambda: self._finish_hotkey(self._original_hotkey))
 
     def _finish_hotkey(self, value):
         self._hotkey_var.set(value)
@@ -383,6 +489,7 @@ class SettingsWindow(ctk.CTkToplevel):
             self._error('Дождитесь окончания записи хоткея (Enter или Esc)')
             return
 
+        old_hotkey = self.config_data.hotkey
         new_verbs = {}
         seen = set()
         existing_aliases = {a.lower() for a in self.config_data.shortcuts}
@@ -465,9 +572,9 @@ class SettingsWindow(ctk.CTkToplevel):
             return
 
         try:
-            self.on_apply(self._theme_draft, new_verbs, new_hotkey)
+            self.on_apply(self._theme_draft, new_verbs, new_hotkey, old_hotkey)
         except Exception as e:
-            self._error(f'Сохранено, но применение упало: {e}')
+            self._error(str(e))
             return
 
         self._show_saved_feedback()

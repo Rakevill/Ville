@@ -66,15 +66,16 @@ def disable() -> None:
     _delete_tree(f'{DIR_ROOT}\\{KEY_NAME}')
 
 
-def is_enabled() -> bool:
+def _key_exists(path: str) -> bool:
     try:
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            f'{FILE_ROOT}\\{KEY_NAME}\\command',
-            0, winreg.KEY_READ,
-        ):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_READ):
             return True
-    except FileNotFoundError:
-        return False
     except OSError:
         return False
+
+
+def is_enabled() -> bool:
+    return (
+        _key_exists(f'{FILE_ROOT}\\{KEY_NAME}\\command')
+        and _key_exists(f'{DIR_ROOT}\\{KEY_NAME}\\command')
+    )

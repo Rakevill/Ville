@@ -4,6 +4,7 @@
 Пользовательский файл поверх него мержится через _deep_merge.
 Если пользователь удалил ключ или его нет — берётся из дефолта.
 """
+import copy
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +37,7 @@ DEFAULT_CONFIG = {
         'height': 460,
         'always_on_top': True,
         'autohide_on_blur': True,
+        'start_hidden': False,
     },
     # Глобальный хоткей. Если занят другой программой — сменить здесь.
     'hotkey': 'ctrl+alt+space',
@@ -56,9 +58,16 @@ def config_dir() -> Path:
 
 def _deep_merge(default: dict, user: dict) -> dict:
     """Рекурсивный merge: значения из user перекрывают default,
-    но недостающие вложенные ключи берутся из default."""
-    result = dict(default)
+    но недостающие вложенные ключи берутся из default.
+    Возвращает новую копию, не разделяя вложенные объекты
+    с DEFAULT_CONFIG (иначе правки конфига мутировали бы дефолт)."""
+    result = copy.deepcopy(default)
+    if not isinstance(user, dict):
+        return result
     for key, value in user.items():
+        if value is None and key in result:
+            # пустое значение в YAML (`shortcuts:`) — берём дефолт
+            continue
         if (
             key in result
             and isinstance(result[key], dict)
@@ -66,7 +75,7 @@ def _deep_merge(default: dict, user: dict) -> dict:
         ):
             result[key] = _deep_merge(result[key], value)
         else:
-            result[key] = value
+            result[key] = copy.deepcopy(value)
     return result
 
 
@@ -82,11 +91,16 @@ class Config:
         if p.exists():
             try:
                 with p.open('r', encoding='utf-8') as f:
-                    user = yaml.safe_load(f) or {}
-            except yaml.YAMLError as e:
-                # Битый YAML — не падаем, работаем на дефолтах.
-                # Пользователь может открыть файл и поправить.
+                    user = yaml.safe_load(f)
+            except (yaml.YAMLError, OSError) as e:
+                # Битый YAML или файл не читается — не падаем,
+                # работаем на дефолтах. Пользователь может поправить файл.
                 print(f'[config] ошибка чтения {p}: {e}. Используются дефолты.')
+                user = {}
+            if user is None:
+                user = {}
+            elif not isinstance(user, dict):
+                print(f'[config] {p}: ожидался словарь, используется дефолт.')
                 user = {}
         cfg = cls(data=_deep_merge(DEFAULT_CONFIG, user), path=p)
         if not p.exists():

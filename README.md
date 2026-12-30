@@ -2,7 +2,7 @@
 
 > Панель-лаунчер для Windows с командами в стиле слэш-консоли, автодополнением путей и алиасов, калькулятором и кастомизируемыми темами.
 
-![версия](https://img.shields.io/badge/version-0.0.2--beta-blue)
+![версия](https://img.shields.io/badge/version-0.0.4--beta-blue)
 ![платформа](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![лицензия](https://img.shields.io/badge/license-MIT-green)
 
@@ -48,6 +48,9 @@ Ville — это небольшое окно, которое висит на г�
 | `/opendel <алиас>` | Удалить регистрацию |
 | `/calc <выражение>` | Калькулятор |
 | `/help` | Справка по командам |
+| `/settings` | Открыть окно настроек |
+| `/clear` | Очистить вывод |
+| `/restart` | Перезапустить приложение |
 | `/exit` | Закрыть приложение |
 
 ### Примеры

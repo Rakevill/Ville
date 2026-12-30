@@ -36,8 +36,9 @@ def parse(text: str):
     verb = _strip_quotes(tokens[0]).lower()
     args, force = [], False
     for t in tokens[1:]:
+        quoted = len(t) >= 2 and t[0] == t[-1] and t[0] in ('"', "'")
         t = _strip_quotes(t)
-        if t == '--force':
+        if t == '--force' and not quoted:
             force = True
         else:
             args.append(t)

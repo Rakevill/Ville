@@ -1,6 +1,7 @@
 """Точка входа: IPC, трей, хоткей, окно."""
 import ctypes
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -20,10 +21,10 @@ from instance import (
 )
 from settings import SettingsWindow
 from theme import Theme, themes_dir
+from config import DEFAULT_CONFIG
 from window import LauncherWindow
 from set_alias_dialog import SetAliasDialog
-
-__version__ = 'v0.0.4-beta'
+from version import __version__
 
 
 class App:
@@ -36,19 +37,22 @@ class App:
         self._restart_requested = False
         self._set_alias_dialog = None
         self.start_hidden = start_hidden
+        # Очередь действий из фоновых потоков (хоткей, трей, IPC):
+        # Tk-вызовы допустимы только из главного потока.
+        self._ui_queue = queue.Queue()
 
         self.window = LauncherWindow(
             self.config, self.theme, self.registry,
             on_exit=self.shutdown,
             on_settings=self._show_settings,
             on_restart=self.restart,
-            is_extra_foreground=self._is_settings_foreground,
+            is_extra_foreground=self._is_extra_foreground,
         )
 
     # ---------- показ / скрытие ----------
     def toggle(self):
         if self.window.winfo_viewable():
-            self.window.withdraw()
+            self.window._save_position_and_hide()
         else:
             self.show_window()
 
@@ -59,17 +63,36 @@ class App:
         if self.config.window.get('always_on_top', True):
             self.window.attributes('-topmost', True)
 
-    def _toggle_from_other_thread(self):
+    def _post(self, fn):
+        """Поставить действие в очередь главного потока (безопасно
+        вызывать из потоков хоткея, трея и IPC)."""
+        self._ui_queue.put(fn)
+
+    def _drain_ui_queue(self):
         try:
-            self.window.after(0, self.toggle)
+            if not self.window.winfo_exists():
+                return
+        except Exception:
+            return
+        while True:
+            try:
+                fn = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                fn()
+            except Exception:
+                pass
+        try:
+            self.window.after(50, self._drain_ui_queue)
         except Exception:
             pass
 
+    def _toggle_from_other_thread(self):
+        self._post(self.toggle)
+
     def _show_from_other_thread(self):
-        try:
-            self.window.after(0, self.show_window)
-        except Exception:
-            pass
+        self._post(self.show_window)
 
     # ---------- хоткей ----------
     def _setup_hotkey(self):
@@ -112,11 +135,11 @@ class App:
         os.startfile(themes_dir())
 
     def _request_shutdown(self, *_):
-        self.window.after(0, self.shutdown)
+        self._post(self.shutdown)
 
     # ---------- настройки ----------
     def _open_settings(self, *_):
-        self.window.after(0, self._show_settings)
+        self._post(self._show_settings)
 
     def _show_settings(self):
         if self._settings_window is not None:
@@ -129,6 +152,7 @@ class App:
             self.window, self.config, self.theme,
             self._apply_settings,
             on_reset=self.reset_to_defaults,
+            on_close=self._on_settings_closed,
         )
         self._settings_window.protocol(
             'WM_DELETE_WINDOW', self._on_settings_closed,
@@ -162,26 +186,37 @@ class App:
         except Exception:
             pass
 
-    def _is_settings_foreground(self) -> bool:
-        if self._settings_window is None:
-            return False
-        try:
-            shwnd = ctypes.windll.user32.GetAncestor(
-                self._settings_window.winfo_id(), 2,
-            )
-            return shwnd == ctypes.windll.user32.GetForegroundWindow()
-        except Exception:
-            return False
+    def _is_extra_foreground(self) -> bool:
+        """Окно лаунчера не должно автоскрываться, пока на переднем плане
+        одно из его дочерних окон (настройки, диалог алиаса)."""
+        fg = ctypes.windll.user32.GetForegroundWindow()
+        for win in (self._settings_window, self._set_alias_dialog):
+            if win is None:
+                continue
+            try:
+                hwnd = ctypes.windll.user32.GetAncestor(win.winfo_id(), 2)
+                if hwnd and hwnd == fg:
+                    return True
+            except Exception:
+                continue
+        return False
 
-    def _apply_settings(self, new_theme_data, new_verbs, new_hotkey):
+    def _apply_settings(self, new_theme_data, new_verbs, new_hotkey,
+                        old_hotkey=None):
+        if old_hotkey is None:
+            old_hotkey = new_hotkey
+
         self.theme.data = new_theme_data
         self.window.apply_theme(self.theme)
 
-        self.registry._verb_keys = {v: k for k, v in new_verbs.items()}
+        self.registry._verb_keys = {v.lower(): k for k, v in new_verbs.items()}
 
         ac = self.window.autocomplete
-        ac._open_verbs = {v for k, v in new_verbs.items() if k == 'open'}
-        ac._openset_verbs = {v for k, v in new_verbs.items() if k == 'openset'}
+        ac._open_verbs = {v.lower() for k, v in new_verbs.items() if k == 'open'}
+        ac._openset_verbs = {v.lower() for k, v in new_verbs.items() if k == 'openset'}
+
+        if new_hotkey == old_hotkey:
+            return
 
         try:
             keyboard.remove_all_hotkeys()
@@ -190,7 +225,23 @@ class App:
         try:
             keyboard.add_hotkey(new_hotkey, self._toggle_from_other_thread, suppress=False)
         except Exception as e:
-            print(f'[hotkey] Не удалось зарегистрировать "{new_hotkey}": {e}')
+            # Регистрация не удалась — возвращаем старый хоткей и
+            # откатываем сохранённое значение в конфиге.
+            if old_hotkey:
+                try:
+                    keyboard.add_hotkey(
+                        old_hotkey, self._toggle_from_other_thread, suppress=False,
+                    )
+                except Exception:
+                    pass
+            self.config.data['hotkey'] = old_hotkey
+            try:
+                self.config.save()
+            except Exception:
+                pass
+            raise RuntimeError(
+                f'Не удалось зарегистрировать хоткей «{new_hotkey}»: {e}'
+            )
 
     # ---------- перезапуск / сброс ----------
     def restart(self):
@@ -198,11 +249,22 @@ class App:
         self.shutdown()
 
     def reset_to_defaults(self):
+        import copy
+        defaults = copy.deepcopy(DEFAULT_CONFIG)
+        # Алиасы (зарегистрированные пути) сброс не затрагивает —
+        # об этом прямо сказано в подтверждении диалога настроек.
         try:
-            if self.config.path.exists():
-                self.config.path.unlink()
+            shortcuts = dict(self.config.shortcuts or {})
+        except Exception:
+            shortcuts = {}
+        defaults['shortcuts'] = shortcuts
+
+        self.config.data.clear()
+        self.config.data.update(defaults)
+        try:
+            self.config.save()
         except OSError as e:
-            print(f'[reset] Не удалось удалить конфиг: {e}')
+            print(f'[reset] Не удалось сохранить конфиг: {e}')
             return
         try:
             theme_path = themes_dir() / 'default.json'
@@ -225,6 +287,7 @@ class App:
                     pass
             self._setup_tray()
             self._setup_hotkey()
+            self.window.after(0, self._drain_ui_queue)
             self.window.mainloop()
         finally:
             self._cleanup()
@@ -256,9 +319,9 @@ class App:
     def _handle_ipc_message(self, msg: str):
         if msg.startswith('set-alias|'):
             path = msg[len('set-alias|'):]
-            self.window.after(0, lambda p=path: self.show_set_alias_dialog(p))
+            self._post(lambda p=path: self.show_set_alias_dialog(p))
         elif msg == 'show':
-            self._show_from_other_thread()
+            self._post(self.show_window)
 
     def show_set_alias_dialog(self, path: str):
         if self._set_alias_dialog is not None:
@@ -274,6 +337,8 @@ class App:
             self.window, path,
             existing_aliases=list(self.config.shortcuts.keys()),
             on_accept=self._save_alias_from_dialog,
+            on_close=self._on_alias_dialog_closed,
+            verb_names=list(self.config.verbs.values()),
         )
         self._set_alias_dialog.protocol(
             'WM_DELETE_WINDOW', self._on_alias_dialog_closed,
@@ -290,9 +355,14 @@ class App:
 
     def _save_alias_from_dialog(self, name: str):
         from pathlib import Path
+        from commands import validate_alias_name
         dialog = self._set_alias_dialog
         if dialog is None:
             return
+        name = name.strip()
+        validate_alias_name(name, self.config.verbs.values())
+        if name.lower() in {str(k).lower() for k in self.config.shortcuts}:
+            raise ValueError(f'Алиас «{name}» уже занят')
         try:
             normalized = str(Path(dialog.path).resolve())
         except Exception:

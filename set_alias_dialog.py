@@ -4,6 +4,8 @@ from tkinter import messagebox
 
 import customtkinter as ctk
 
+from commands import validate_alias_name
+
 
 BG     = '#1e1e2e'
 PANEL  = '#181825'
@@ -14,11 +16,14 @@ ACCENT = '#89b4fa'
 
 
 class SetAliasDialog(ctk.CTkToplevel):
-    def __init__(self, parent, path, existing_aliases, on_accept):
+    def __init__(self, parent, path, existing_aliases, on_accept,
+                 on_close=None, verb_names=()):
         super().__init__(parent)
         self.path = path
         self.existing_aliases = {a.lower() for a in existing_aliases}
         self.on_accept = on_accept
+        self.on_close = on_close
+        self.verb_names = list(verb_names)
 
         self.title('Ville — Задать алиас')
         self.geometry('500x240')
@@ -48,34 +53,42 @@ class SetAliasDialog(ctk.CTkToplevel):
 
         base = os.path.splitext(os.path.basename(path.rstrip('\\/')))[0]
         suggested = base.lower().replace(' ', '_')[:32]
-        if suggested and suggested.replace('-', '').replace('_', '').isalnum():
-            self.entry.insert(0, suggested)
-            self.entry.select_range(0, 'end')
+        if suggested:
+            try:
+                validate_alias_name(suggested, self.verb_names)
+                if suggested.lower() not in self.existing_aliases:
+                    self.entry.insert(0, suggested)
+                    self.entry.select_range(0, 'end')
+            except ValueError:
+                pass
 
         btns = ctk.CTkFrame(self, fg_color='transparent')
         btns.pack(fill='x', padx=16, pady=(16, 16))
 
         ctk.CTkButton(btns, text='Отмена', width=100,
                       fg_color=INPUT, text_color=FG, hover_color=PANEL,
-                      command=self.destroy).pack(side='right', padx=(6, 0))
+                      command=self._close).pack(side='right', padx=(6, 0))
 
         ctk.CTkButton(btns, text='Сохранить', width=120,
                       fg_color=ACCENT, text_color=BG, hover_color=ACCENT,
                       command=self._save).pack(side='right')
 
         self.bind('<Return>', lambda e: self._save())
-        self.bind('<Escape>', lambda e: self.destroy())
+        self.bind('<Escape>', lambda e: self._close())
         self.after(50, self.entry.focus_force)
+
+    def _close(self):
+        if self.on_close is not None:
+            self.on_close()
+        else:
+            self.destroy()
 
     def _save(self):
         name = self.entry.get().strip().lstrip('/')
-        if not name:
-            messagebox.showerror('Ошибка', 'Имя не может быть пустым', parent=self)
-            return
-        if not name.replace('-', '').replace('_', '').isalnum():
-            messagebox.showerror('Ошибка',
-                                 'Разрешены только буквы, цифры, _ и -',
-                                 parent=self)
+        try:
+            validate_alias_name(name, self.verb_names)
+        except ValueError as e:
+            messagebox.showerror('Ошибка', str(e), parent=self)
             return
         if name.lower() in self.existing_aliases:
             messagebox.showerror('Ошибка',
@@ -86,4 +99,4 @@ class SetAliasDialog(ctk.CTkToplevel):
         except Exception as e:
             messagebox.showerror('Ошибка', str(e), parent=self)
             return
-        self.destroy()
+        self._close()

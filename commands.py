@@ -19,8 +19,22 @@ import calc
 from parser import parse, ParseError
 
 
-# алфавит алиасов: буквы, цифры, _ и -, длина 1..32
+# алфавит алиасов: латинские буквы, цифры, _ и -, длина 1..32
 ALIAS_RE = re.compile(r'^[A-Za-z0-9_\-]{1,32}$')
+
+
+def validate_alias_name(alias, verb_names=()):
+    """Единая проверка алиаса для /openset и диалога из проводника.
+    Бросает ValueError с понятным пользователю текстом."""
+    if not isinstance(alias, str) or not ALIAS_RE.match(alias):
+        raise ValueError(
+            f'Недопустимый алиас "{alias}". '
+            f'Разрешены латинские буквы, цифры, _ и -, длина 1–32.'
+        )
+    if alias.lower() in {str(v).lower() for v in verb_names if v}:
+        raise ValueError(
+            f'Алиас "{alias}" совпадает с именем команды. Выберите другой.'
+        )
 
 
 class CommandError(Exception):
@@ -44,8 +58,10 @@ class CommandRegistry:
     def __init__(self, config):
         self.config = config
         # {'fset': 'openset', 'open': 'open', ...}
-        # ключ — то, что печатает пользователь; значение — суффикс cmd_*
-        self._verb_keys = {v: k for k, v in config.verbs.items()}
+        # ключ — то, что печатает пользователь (в нижнем регистре:
+        # parser приводит глагол к нижнему, так что /Calc и /calc равны),
+        # значение — суффикс cmd_*
+        self._verb_keys = {v.lower(): k for k, v in config.verbs.items()}
         # результат последнего /calc — только в памяти, в YAML не пишется
         self._last_ans = None
 
@@ -78,6 +94,11 @@ class CommandRegistry:
                 'Использование: /openset <путь> <алиас>\n'
                 'Пример: /openset "C:\\Users\\me\\Documents" docs'
             )
+        if len(args) > 2:
+            raise CommandError(
+                'Слишком много аргументов. Путь с пробелами берите в кавычки:\n'
+                '/openset "C:\\Program Files\\App" alias'
+            )
 
         path = self._normalize_path(args[0])
         alias = args[1]
@@ -91,14 +112,17 @@ class CommandRegistry:
             )
 
         table = self.config.shortcuts
-        if alias in table and not force:
-            current = table[alias]
-            if current.lower() != path.lower():
+        existing_key = self._find_alias(table, alias)
+        if existing_key is not None and not force:
+            current = table[existing_key]
+            if existing_key != alias or current.lower() != path.lower():
                 raise CommandError(
                     f'Алиас "{alias}" уже занят: {current}\n'
                     f'Перезаписать: /openset --force "{path}" {alias}\n'
-                    f'Удалить: /opendel {alias}'
+                    f'Удалить: /opendel {existing_key}'
                 )
+        if existing_key is not None and existing_key != alias:
+            del table[existing_key]
 
         table[alias] = path
         self.config.save()
@@ -111,13 +135,14 @@ class CommandRegistry:
 
         alias = args[0]
         table = self.config.shortcuts
+        key = self._find_alias(table, alias)
 
-        if alias in table:
-            path = table[alias]
+        if key is not None:
+            path = table[key]
             if not Path(path).exists():
                 raise CommandError(
                     f'Путь не найден: {path}\n'
-                    f'Алиас сохранён. Удалить: /opendel {alias}'
+                    f'Алиас сохранён. Удалить: /opendel {key}'
                 )
         else:
             # fallback: пользователь мог ввести путь напрямую
@@ -153,11 +178,12 @@ class CommandRegistry:
             raise CommandError('Использование: /opendel <алиас>')
         alias = args[0]
         table = self.config.shortcuts
-        if alias not in table:
+        key = self._find_alias(table, alias)
+        if key is None:
             raise CommandError(f'Алиас "{alias}" не найден')
-        del table[alias]
+        del table[key]
         self.config.save()
-        return f'Удалено: {alias}'
+        return f'Удалено: {key}'
 
     # ---------- /calc ----------
     def cmd_calc(self, args, force):
@@ -228,13 +254,19 @@ class CommandRegistry:
         except OSError as e:
             raise CommandError(f'Путь невалиден: {e}')
 
+    @staticmethod
+    def _find_alias(table: dict, alias: str):
+        """Найти ключ алиаса без учёта регистра (Docs == docs)."""
+        if alias in table:
+            return alias
+        low = alias.lower()
+        for key in table:
+            if isinstance(key, str) and key.lower() == low:
+                return key
+        return None
+
     def _validate_alias(self, alias: str) -> None:
-        if not ALIAS_RE.match(alias):
-            raise CommandError(
-                f'Недопустимый алиас "{alias}". '
-                f'Разрешены буквы, цифры, _ и -, длина 1–32.'
-            )
-        if alias in self._verb_keys:
-            raise CommandError(
-                f'Алиас "{alias}" совпадает с именем команды. Выберите другой.'
-            )
+        try:
+            validate_alias_name(alias, self.config.verbs.values())
+        except ValueError as e:
+            raise CommandError(str(e))

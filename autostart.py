@@ -1,4 +1,5 @@
 """Автозапуск с Windows через HKCU\\...\\Run."""
+import os
 import sys
 import winreg
 
@@ -9,7 +10,14 @@ APP_NAME = 'Ville'
 def _command_line() -> str:
     if getattr(sys, 'frozen', False):
         return f'"{sys.executable}" --start-hidden'
-    return f'"{sys.executable}" "{sys.argv[0]}" --start-hidden'
+    python = sys.executable
+    # pythonw.exe не открывает консольное окно при входе в Windows
+    if os.path.basename(python).lower() == 'python.exe':
+        pythonw = os.path.join(os.path.dirname(python), 'pythonw.exe')
+        if os.path.exists(pythonw):
+            python = pythonw
+    script = os.path.abspath(sys.argv[0])
+    return f'"{python}" "{script}" --start-hidden'
 
 
 def is_enabled() -> bool:

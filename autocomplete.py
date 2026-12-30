@@ -36,8 +36,8 @@ class Autocomplete:
         # Ищем по ВНУТРЕННИМ ключам (open, openset), а не по именам,
         # которые видит пользователь: при /openset→fset переименовании
         # внутренний ключ остаётся 'openset', и автодополнение работает.
-        self._open_verbs    = {v for k, v in config.verbs.items() if k == 'open'}
-        self._openset_verbs = {v for k, v in config.verbs.items() if k == 'openset'}
+        self._open_verbs    = {v.lower() for k, v in config.verbs.items() if k == 'open'}
+        self._openset_verbs = {v.lower() for k, v in config.verbs.items() if k == 'openset'}
 
         self.frame = ctk.CTkFrame(
             parent,
@@ -46,6 +46,7 @@ class Autocomplete:
             border_width=0,
         )
         self.labels = []
+        self.more_label = None
         self.items = []
         self.path_items = []
         self.selected = 0
@@ -74,6 +75,7 @@ class Autocomplete:
             if entries:
                 self.mode = 'path'
                 self.path_items = entries
+                self.selected = 0
                 self.user_navigated = False
                 self._show([
                     f"{'📁' if e['is_dir'] else '📄'} {e['name']}"
@@ -92,6 +94,7 @@ class Autocomplete:
             matches = [v for v in verbs if v.lower().startswith(partial)]
             if matches:
                 self.mode = 'verb'
+                self.selected = 0
                 self.user_navigated = False
                 self._show(matches)
             else:
@@ -108,6 +111,7 @@ class Autocomplete:
                            if a.lower().startswith(partial.lower())]
                 if matches:
                     self.mode = 'alias'
+                    self.selected = 0
                     self.user_navigated = False
                     self._show(matches)
                 else:
@@ -124,7 +128,7 @@ class Autocomplete:
         if not m:
             return None
         verb, rest = m.groups()
-        if verb not in self._openset_verbs:
+        if verb.lower() not in self._openset_verbs:
             return None
         if rest.startswith('"'):
             return rest[1:] if rest.count('"') == 1 else None
@@ -192,18 +196,18 @@ class Autocomplete:
         self._update_suggestions()
 
     def _on_down(self, _):
-        if not self.active:
+        if not self.active or not self.labels:
             return
         self.user_navigated = True
-        self.selected = (self.selected + 1) % len(self.items)
+        self.selected = (self.selected + 1) % len(self.labels)
         self._highlight()
         return 'break'
 
     def _on_up(self, _):
-        if not self.active:
+        if not self.active or not self.labels:
             return
         self.user_navigated = True
-        self.selected = (self.selected - 1) % len(self.items)
+        self.selected = (self.selected - 1) % len(self.labels)
         self._highlight()
         return 'break'
 
@@ -245,7 +249,13 @@ class Autocomplete:
             self._hide()
             self.execute_cb()
             return 'break'
+        if self.items:
+            # несколько совпадений без явного выбора — подставить выбранное
+            self._complete()
+            self._hide()
+            return 'break'
         self._hide()
+        return 'break'
 
     def _on_escape(self, _):
         if self.active:
@@ -301,11 +311,18 @@ class Autocomplete:
     # ============ отрисовка ============
     def _show(self, items):
         self.items = items
-        if self.selected >= len(items):
+        visible = min(len(items), MAX_ITEMS)
+        if self.selected >= visible:
             self.selected = 0
         for lbl in self.labels:
             lbl.destroy()
         self.labels = []
+        if self.more_label is not None:
+            try:
+                self.more_label.destroy()
+            except Exception:
+                pass
+            self.more_label = None
 
         for i, name in enumerate(items[:MAX_ITEMS]):
             if self.mode == 'verb':
@@ -330,14 +347,15 @@ class Autocomplete:
             self.labels.append(lbl)
 
         if len(items) > MAX_ITEMS:
-            ctk.CTkLabel(
+            self.more_label = ctk.CTkLabel(
                 self.frame,
                 text=f'  … ещё {len(items) - MAX_ITEMS}',
                 anchor='w',
                 text_color=self.theme['list_fg'],
                 font=(self.theme['font_family'],
                       self.theme['font_size'] - 2),
-            ).pack(fill='x', padx=4)
+            )
+            self.more_label.pack(fill='x', padx=4)
 
         if not self.active:
             self.frame.pack(fill='x', padx=10, pady=(0, 4),
@@ -360,6 +378,12 @@ class Autocomplete:
         if not self.active:
             return
         self.frame.pack_forget()
+        if self.more_label is not None:
+            try:
+                self.more_label.destroy()
+            except Exception:
+                pass
+            self.more_label = None
         self.active = False
         self.items = []
         self.path_items = []

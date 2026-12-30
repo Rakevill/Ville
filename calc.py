@@ -113,11 +113,17 @@ def _eval_node(node, ans):
                 raise CalcError('Слишком большая степень (|показатель| > 10000)')
 
         try:
-            return op(left, right)
+            value = op(left, right)
         except ZeroDivisionError:
             raise CalcError('Деление на ноль')
         except OverflowError:
             raise CalcError('Слишком большое число')
+        if isinstance(value, complex):
+            raise CalcError(
+                'Результат не является действительным числом '
+                '(комплексные числа не поддерживаются)'
+            )
+        return value
 
     if isinstance(node, ast.UnaryOp):
         op = _UNARY_OPS.get(type(node.op))
@@ -135,9 +141,15 @@ def _eval_node(node, ans):
             raise CalcError('Именованные аргументы не поддерживаются')
         args = [_eval_node(a, ans) for a in node.args]
         try:
-            return _FUNCTIONS[fname](*args)
-        except (ValueError, TypeError) as e:
+            value = _FUNCTIONS[fname](*args)
+        except (ValueError, TypeError, OverflowError) as e:
             raise CalcError(f'{fname}(): {e}')
+        if isinstance(value, complex):
+            raise CalcError(
+                'Результат не является действительным числом '
+                '(комплексные числа не поддерживаются)'
+            )
+        return value
 
     raise CalcError(f'Недопустимая конструкция: {type(node).__name__}')
 
@@ -159,15 +171,23 @@ def evaluate(expr, ans=None):
     except SyntaxError as e:
         raise CalcError(f'Синтаксическая ошибка: {e.msg}')
 
-    return _eval_node(tree, ans)
+    result = _eval_node(tree, ans)
+    if isinstance(result, complex):
+        raise CalcError(
+            'Результат не является действительным числом '
+            '(комплексные числа не поддерживаются)'
+        )
+    return result
 
 
 def format_result(value):
     """Привести результат к строке для лога. Бросает CalcError,
-    если получилось не число (nan/inf) — в норме до этого
+    если получилось не число (nan/inf/complex) — в норме до этого
     не доходит из-за OverflowError выше, но оставляем на всякий."""
     if isinstance(value, bool):
         return str(int(value))
+    if isinstance(value, complex):
+        raise CalcError('Результат не является действительным числом')
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):

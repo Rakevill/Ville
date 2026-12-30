@@ -15,8 +15,7 @@ from commands import (
     RestartRequested,
     SettingsRequested,
 )
-
-__version__="v0.0.4-beta"
+from version import __version__
 
 
 class LauncherWindow(ctk.CTk):
@@ -74,7 +73,6 @@ class LauncherWindow(ctk.CTk):
             height=40,
         )
         self.input.pack(side='left', fill='x', expand=True)
-        self.input.bind('<Escape>', lambda e: self.withdraw())
 
         self.output = ctk.CTkTextbox(
             self.frame,
@@ -214,6 +212,12 @@ class LauncherWindow(ctk.CTk):
         if not text:
             return
         self._add_history(text)
+        # Поле и позиция истории сбрасываются до выполнения: команды
+        # вроде /clear и /settings выходят через return и тоже должны
+        # очищать ввод.
+        self.input.delete(0, 'end')
+        self.history_idx = len(self.history)
+        self.history_draft = ''
         try:
             result = self.registry.execute(text)
             if result:
@@ -237,9 +241,6 @@ class LauncherWindow(ctk.CTk):
             return
         except Exception as e:
             self._append(f'Ошибка: {e}', error=True)
-        self.input.delete(0, 'end')
-        self.history_idx = len(self.history)
-        self.history_draft = ''
 
     def _append(self, text: str, error: bool = False):
         self.output.insert('end', text + '\n', 'error' if error else '')
@@ -295,34 +296,70 @@ class LauncherWindow(ctk.CTk):
     # ========== тема ==========
     def apply_theme(self, new_theme):
         self.theme = new_theme
+        radius = new_theme['corner_radius']
+        font_family = new_theme['font_family']
+        font_size = new_theme['font_size']
+        font_mono = new_theme.get('font_mono', 'Consolas')
+
         self.configure(fg_color=new_theme['window_bg'])
         self.frame.configure(
             fg_color=new_theme['window_bg'],
             border_color=new_theme['window_border'],
+            corner_radius=radius,
+        )
+        self.prompt_label.configure(
+            text_color=new_theme['accent'],
+            font=(font_family, font_size + 6),
         )
         self.input.configure(
             fg_color=new_theme['input_bg'],
             text_color=new_theme['input_fg'],
+            corner_radius=radius,
+            font=(font_family, font_size),
         )
         self.output.configure(
             fg_color=new_theme['list_bg'],
             text_color=new_theme['list_fg'],
+            corner_radius=radius,
+            font=(font_mono, font_size - 1),
         )
         self.output.tag_config('error', foreground=new_theme['list_error'])
-        self.hints.configure(text_color=new_theme['footer_fg'])
-        self.prompt_label.configure(text_color=new_theme['accent'])
-        self.version_label.configure(text_color=new_theme['footer_fg'])
+        self.hints.configure(
+            text_color=new_theme['footer_fg'],
+            font=(font_family, font_size - 3),
+        )
+        self.version_label.configure(
+            text_color=new_theme['footer_fg'],
+            font=(font_family, font_size - 3),
+        )
         self.autocomplete.theme = new_theme
+        self.autocomplete.frame.configure(
+            fg_color=new_theme['list_bg'],
+            corner_radius=radius,
+        )
         if self.autocomplete.active:
             self.autocomplete._show(self.autocomplete.items)
 
     # ========== валидация позиции ==========
     def _validate_position(self, x: int, y: int):
         try:
+            x, y = int(x), int(y)
             sw = self.winfo_screenwidth()
             sh = self.winfo_screenheight()
         except Exception:
-            return x, y
-        if not (0 <= x < sw - 50 and 0 <= y < sh - 50):
+            return 100, 100
+        # Виртуальный экран (объединение всех мониторов): координаты
+        # могут быть отрицательными, если монитор слева/сверху от главного.
+        try:
+            u = ctypes.windll.user32
+            vx = u.GetSystemMetrics(76)  # SM_XVIRTUALSCREEN
+            vy = u.GetSystemMetrics(77)  # SM_YVIRTUALSCREEN
+            vw = u.GetSystemMetrics(78)  # SM_CXVIRTUALSCREEN
+            vh = u.GetSystemMetrics(79)  # SM_CYVIRTUALSCREEN
+            if vw <= 0 or vh <= 0:
+                raise ValueError
+        except Exception:
+            vx, vy, vw, vh = 0, 0, sw, sh
+        if not (vx <= x < vx + vw - 50 and vy <= y < vy + vh - 50):
             return 100, 100
         return x, y
