@@ -8,9 +8,6 @@
 
 **Язык / Language:** Русский · [English](#english)
 
-> ⚠️ **AI-generated code.** Проект написан преимущественно с помощью
-> AI-ассистента. См. [раздел «О проекте»](#о-проекте) ниже.
-
 ## Что это
 
 Ville — это небольшое окно, которое висит на горячей клавише. Нажимаете `Ctrl+Alt+Space` — появляется, печатаете команду, Enter. Нажали ещё раз — скрылось. Вместо мыши и поиска по меню «Пуск» — одна строка ввода.
@@ -201,15 +198,6 @@ Ville — это небольшое окно, которое висит на г�
 
 Присылайте баги и предложения в [Issues](https://github.com/Rakevill/Ville/issues).
 
-## О проекте
-
-Код написан преимущественно с помощью AI-ассистента (DeepSeek) и
-отредактирован вручную. Функциональность проверена тестами и ручным
-использованием, но возможны неточности, которые обычно не встречаются
-в коде, написанном человеком «с нуля».
-
-Если вы нашли баг или странное решение — это ожидаемо. Issues приветствуются.
-
 ## Лицензия
 
 MIT — см. [LICENSE](LICENSE).
@@ -225,9 +213,6 @@ MIT — см. [LICENSE](LICENSE).
 ![license](https://img.shields.io/badge/license-MIT-green)
 
 **Language:** [Русский](README.md)
-
-> ⚠️ **AI-generated code.** This project was written mostly with the help of an
-> AI assistant. See [About the project](#about-the-project) below.
 
 ## What it is
 
@@ -418,15 +403,6 @@ Right-click the tray icon:
 - `keyboard` (global hotkey) sometimes conflicts with antivirus software — if the hotkey stops working, check the quarantine.
 
 Send bugs and suggestions to [Issues](https://github.com/Rakevill/Ville/issues).
-
-## About the project
-
-The code was written mostly with the help of an AI assistant (DeepSeek) and
-edited by hand. Functionality has been verified with tests and manual use,
-but there may be rough edges that are unusual in code written by a human
-from scratch.
-
-If you find a bug or an odd solution — that's expected. Issues are welcome.
 
 ## License
 
