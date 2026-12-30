@@ -2,9 +2,11 @@
 
 > Панель-лаунчер для Windows с командами в стиле слэш-консоли, автодополнением путей и алиасов, калькулятором и кастомизируемыми темами.
 
-![версия](https://img.shields.io/badge/version-0.0.4--beta-blue)
+![версия](https://img.shields.io/badge/version-0.0.5--beta-blue)
 ![платформа](https://img.shields.io/badge/platform-Windows-lightgrey)
 ![лицензия](https://img.shields.io/badge/license-MIT-green)
+
+**Язык:** [English](README.en.md)
 
 > ⚠️ **AI-generated code.** Проект написан преимущественно с помощью
 > AI-ассистента. См. [раздел «О проекте»](#о-проекте) ниже.
